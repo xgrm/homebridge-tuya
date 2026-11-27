@@ -114,10 +114,23 @@ class TuyaLan {
 
         this.log.info('Starting discovery...');
 
+        this._tuyaDevices = new Map();
+        const moveDevice = (id, ip) => {
+            const device = this._tuyaDevices.get(id);
+            if (!device || !ip || device.context.ip === ip) return;
+            this.log.info('%s (%s) moved from %s to %s.', devices[id].name, id, device.context.ip, ip);
+            device.context.ip = ip;
+            // A healthy connection is left alone (it already uses the new address on its next reconnect);
+            // a failing one retries the new address right away
+            if (!device.connected) device._connect();
+        };
         TuyaDiscovery.start({ids: deviceIds, log: this.log})
+            .on('ipchange', ({id, ip}) => moveDevice(id, ip))
             .on('discover', config => {
                 if (!config || !config.id) return;
                 if (!devices[config.id]) return this.log.warn('Discovered a device that has not been configured yet (%s@%s).', config.id, config.ip);
+                // Already added via its configured ip after the 60s timeout: follow it instead of adding it twice
+                if (this._tuyaDevices.has(config.id)) return moveDevice(config.id, config.ip);
 
                 connectedDevices.push(config.id);
 
@@ -129,6 +142,7 @@ class TuyaLan {
                     UUID: UUID.generate(PLUGIN_NAME + ':' + config.id),
                     connect: false
                 });
+                this._tuyaDevices.set(config.id, device);
                 this.addAccessory(device);
             });
 
@@ -156,6 +170,7 @@ class TuyaLan {
                         UUID: UUID.generate(PLUGIN_NAME + ':' + deviceId),
                         connect: false
                     });
+                    this._tuyaDevices.set(deviceId, device);
                     this.addAccessory(device);
                 } else {
                     this.log.warn('Failed to discover %s (%s) in time but will keep looking.', devices[deviceId].name, deviceId);
